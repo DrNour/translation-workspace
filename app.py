@@ -318,10 +318,28 @@ def restore_redactions(text, replacements):
     return restored
 
 
+
+def local_ai_generate(prompt, model):
+    """Call a local Ollama-compatible model; document text stays on the private host."""
+    endpoint = os.getenv("LOCAL_AI_ENDPOINT", "http://127.0.0.1:11434/api/generate")
+    local_model = model or os.getenv("LOCAL_AI_MODEL", "llama3.1:8b")
+    response = requests.post(
+        endpoint,
+        json={"model": local_model, "prompt": prompt, "stream": False},
+        timeout=300,
+    )
+    response.raise_for_status()
+    output = response.json().get("response", "").strip()
+    if not output:
+        raise ValueError("The local AI service returned no text.")
+    return output
+
 def ai_translate(source, model, tm_context, corpus_context, privacy_mode, prompt_template=None):
-    key = openai_key()
     if privacy_mode == "Privacy-first":
-        raise ValueError("Privacy-first mode blocks external AI requests.")
+        raise ValueError("Privacy-first mode blocks AI requests.")
+    if privacy_mode == "Local secure AI":
+        return local_ai_generate(render_prompt_template(prompt_template or PROMPT_PROFILES["Simple pass"]) + f"\n\nSource segment:\n{source}", model)
+    key = openai_key()
     if not key:
         raise ValueError("Add OPENAI_API_KEY to Streamlit secrets before using AI translation.")
     if privacy_mode == "Redacted AI":
@@ -396,6 +414,9 @@ def ai_agent_translate(source, model, tm_context, corpus_context, privacy_mode):
 
 def ai_humanize(source, target, model, privacy_mode):
     """Improve naturalness while preserving meaning and terminology."""
+    if privacy_mode == "Local secure AI":
+        prompt = f"""Improve the target translation in {st.session_state.language_pair.split(" → ")[-1]} while preserving meaning, facts, numbers, names, terminology, modality, and certainty. Return only the revised translation.\nSOURCE:\n{source}\nCURRENT TRANSLATION:\n{target}"""
+        return local_ai_generate(prompt, model)
     key = openai_key()
     if privacy_mode == "Privacy-first": raise ValueError("Privacy-first mode blocks external AI requests.")
     if not key: raise ValueError("Add OPENAI_API_KEY to Streamlit secrets before using AI humanizing.")
@@ -614,9 +635,9 @@ with st.sidebar:
     st.session_state.genre = st.selectbox("Genre / assignment type", GENRES, index=GENRES.index(st.session_state.genre))
     if st.session_state.privacy_mode in {"Local-only", "Redacted AI"}:
         st.session_state.privacy_mode = "Privacy-first"
-    st.session_state.privacy_mode = st.selectbox("Data mode", ["Privacy-first", "Standard"], index=["Privacy-first", "Standard"].index(st.session_state.privacy_mode))
-    if st.session_state.privacy_mode == "Privacy-first":
-        st.caption("No text or audio is sent to external AI services. TM, corpus, glossary, and QA remain available.")
+    st.session_state.privacy_mode = st.selectbox("Data mode", ["Privacy-first", "Local secure AI", "Standard"], index=["Privacy-first", "Local secure AI", "Standard"].index(st.session_state.privacy_mode))
+    if st.session_state.privacy_mode in {"Privacy-first", "Local secure AI"}:
+        st.caption("No text is sent to external AI services. Local secure AI uses the configured private endpoint.")
     else:
         st.caption("AI translation and transcription are available after explicit confirmation.")
     st.subheader("Accessibility")
@@ -1137,7 +1158,9 @@ with tabs[2]:
     ai_model = st.text_input("AI model", value="gpt-4.1-mini", key="workflow_ai_model")
     ai_confirmed = st.checkbox("I confirm the selected text may be sent to the configured AI provider.", disabled=st.session_state.privacy_mode == "Privacy-first")
     if st.session_state.privacy_mode == "Privacy-first":
-        st.info("Privacy-first mode blocks external AI requests. Select Standard data mode to run a workflow.")
+        st.info("Privacy-first mode blocks AI requests. Select Local secure AI or Standard data mode.")
+    elif st.session_state.privacy_mode == "Local secure AI":
+        st.info("Local secure AI is active. Text is sent only to LOCAL_AI_ENDPOINT.")
     if workflow == "Simple pass":
         ai_source = st.text_area("Source text", height=150, key="workflow_source")
         selected_sources = [(None, ai_source)] if ai_source.strip() else []
