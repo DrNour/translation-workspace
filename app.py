@@ -53,6 +53,21 @@ DEFAULT_TERMS = [
 
 GENRES = ["General", "Legal", "Medical", "Technical", "Financial", "Academic", "Marketing", "News", "Literary", "Conference interpreting"]
 
+PROMPT_PROFILES = {
+    "Simple pass": """Translate the source segment into {target_language}.
+Preserve meaning, numbers, names, formatting, terminology, and register. Return only the translation.""",
+    "Selective": """Translate only the selected source segment into {target_language}.
+Use the supplied glossary, translation-memory examples, and corpus evidence when relevant. Preserve meaning, numbers, names, formatting, terminology, and register. Return only the translation.""",
+    "Multi AI agent": """You are the lead translator in a multi-agent workflow. Produce a faithful translation into {target_language}, then silently check terminology, numbers, placeholders, punctuation, and register. Return only the final translation. Do not invent information."""
+}
+
+def render_prompt_template(template):
+    return template.format(
+        target_language=st.session_state.language_pair.split(" → ")[-1],
+        genre=st.session_state.genre,
+    )
+
+
 
 def init_state():
     defaults = {
@@ -66,6 +81,8 @@ def init_state():
         "language_pair": "English → Arabic",
         "ai_suggestion": "",
         "ai_for_segment": None,
+        "ai_workflow": "Simple pass",
+        "ai_prompt": PROMPT_PROFILES["Simple pass"],
         "privacy_mode": "Privacy-first",
         "ai_audit_log": [],
         "revisions": [],
@@ -301,7 +318,7 @@ def restore_redactions(text, replacements):
     return restored
 
 
-def ai_translate(source, model, tm_context, corpus_context, privacy_mode):
+def ai_translate(source, model, tm_context, corpus_context, privacy_mode, prompt_template=None):
     key = openai_key()
     if privacy_mode == "Privacy-first":
         raise ValueError("Privacy-first mode blocks external AI requests.")
@@ -318,9 +335,9 @@ def ai_translate(source, model, tm_context, corpus_context, privacy_mode):
     if privacy_mode == "Redacted AI":
         term_payload, term_replacements = redact_text(term_payload)
         replacements.extend(term_replacements)
-    prompt = f"""Translate the source segment into {st.session_state.language_pair.split(' → ')[-1]}.
+    prompt = f"""{render_prompt_template(prompt_template or PROMPT_PROFILES["Simple pass"])}
 Genre: {st.session_state.genre}.
-Preserve meaning, numbers, names, formatting, and register. Use the terminology and examples as evidence, but do not copy an example when it does not fit. Return only the translation.
+Use the terminology and examples as evidence, but do not copy an example when it does not fit.
 
 Approved terminology:
     {term_payload}
@@ -351,9 +368,9 @@ Source segment:
 
 
 
-def ai_agent_translate(source, model, tm_context, corpus_context, privacy_mode):
+def ai_agent_translate(source, model, tm_context, corpus_context, privacy_mode, prompt_template=None):
     """Generate, QA-check, and optionally revise a translation before human approval."""
-    candidate = ai_translate(source, model, tm_context, corpus_context, privacy_mode)
+    candidate = ai_translate(source, model, tm_context, corpus_context, privacy_mode, prompt_template)
     iterations = []
     for attempt in range(2):
         issues = check_segment(source, candidate, st.session_state.terms)
@@ -1109,34 +1126,57 @@ with tabs[8]:
 
 
 with tabs[2]:
-    st.subheader("AI Translation & Humanizing")
-    st.write("Generate a translation or improve an existing target while preserving meaning, terminology, and translator control.")
-    st.info("Privacy-first mode blocks external AI. Redacted AI removes common identifiers before the request. Review every suggestion before accepting it.")
-    ai_mode = st.selectbox("AI operation", ["Translate a source segment", "Humanize the current translation"], key="linguadesk_ai_operation")
-    ai_model = st.text_input("AI model", value="gpt-4.1-mini", key="linguadesk_ai_model")
-    ai_source = st.text_area("Source text", height=180, key="linguadesk_ai_source")
-    ai_target = st.text_area("Current translation (optional)", height=180, key="linguadesk_ai_target")
-    if st.button("Run AI translation / humanizing", type="primary", key="linguadesk_run_ai"):
+    st.subheader("AI workflows and prompts")
+    st.write("Choose a workflow and edit its prompt before running it. Prompts are sent only when Standard data mode and confirmation are active.")
+    workflow = st.selectbox("Workflow", list(PROMPT_PROFILES), key="ai_workflow")
+    if st.session_state.ai_workflow != workflow:
+        st.session_state.ai_workflow = workflow
+        st.session_state.ai_prompt = PROMPT_PROFILES[workflow]
+    prompt_template = st.text_area("Active prompt (editable)", st.session_state.ai_prompt, height=150, key="ai_prompt_editor")
+    st.session_state.ai_prompt = prompt_template
+    ai_model = st.text_input("AI model", value="gpt-4.1-mini", key="workflow_ai_model")
+    ai_confirmed = st.checkbox("I confirm the selected text may be sent to the configured AI provider.", disabled=st.session_state.privacy_mode == "Privacy-first")
+    if st.session_state.privacy_mode == "Privacy-first":
+        st.info("Privacy-first mode blocks external AI requests. Select Standard data mode to run a workflow.")
+    if workflow == "Simple pass":
+        ai_source = st.text_area("Source text", height=150, key="workflow_source")
+        selected_sources = [(None, ai_source)] if ai_source.strip() else []
+    else:
+        choices = [f"{i + 1}. {x['source'][:100]}" for i, x in enumerate(st.session_state.segments)]
+        selected = st.multiselect("Segments to process", choices, key="workflow_segments")
+        selected_sources = [(choices.index(item), st.session_state.segments[choices.index(item)]["source"]) for item in selected]
+    if st.button("Run selected workflow", type="primary", disabled=not ai_confirmed or not selected_sources):
         try:
-            with st.spinner("Running the AI assistant..."):
-                if ai_mode == "Translate a source segment":
-                    tm_context = "\n".join(f"{x.get('source', '')} → {x.get('target', '')}" for x in st.session_state.tm[:8])
-                    corpus_context = "\n".join(x.get("text", "")[:500] for x in st.session_state.corpus[:5])
-                    result = ai_translate(ai_source, ai_model, tm_context, corpus_context, st.session_state.privacy_mode)
-                else:
-                    if not ai_target.strip(): raise ValueError("Enter a current translation before humanizing it.")
-                    result = ai_humanize(ai_source, ai_target, ai_model, st.session_state.privacy_mode)
-            st.session_state.ai_suggestion = result
-            st.session_state.ai_for_segment = None
-            st.session_state.ai_audit_log.append({"time": datetime.now().isoformat(timespec="seconds"), "operation": ai_mode, "model": ai_model, "privacy_mode": st.session_state.privacy_mode, "source_words": len(ai_source.split())})
-            st.success("AI suggestion generated. Review it before using it.")
-        except Exception as exc: st.error(str(exc))
+            tm_context = "\n".join(f"{x.get('source', '')} → {x.get('target', '')}" for x in st.session_state.tm[:8])
+            corpus_context = "\n".join(x.get("text", "")[:500] for x in st.session_state.corpus[:5])
+            results = []
+            with st.spinner("Running the selected AI workflow…"):
+                for index, source in selected_sources:
+                    if workflow == "Multi AI agent":
+                        result, steps = ai_agent_translate(source, ai_model, tm_context, corpus_context, st.session_state.privacy_mode, prompt_template)
+                    else:
+                        result = ai_translate(source, ai_model, tm_context, corpus_context, st.session_state.privacy_mode, prompt_template)
+                        steps = []
+                    results.append((index, source, result, steps))
+            if workflow == "Simple pass":
+                st.session_state.ai_suggestion = results[0][2]
+                st.session_state.ai_for_segment = None
+            else:
+                for index, source, result, steps in results:
+                    segment = st.session_state.segments[index]
+                    segment["target"] = result
+                    segment["status"] = "Needs review"
+                    segment["ai_workflow"] = workflow
+                    segment["ai_qa_issues"] = steps[-1]["issues"] if steps else check_segment(source, result, st.session_state.terms)
+                st.success(f"Processed {len(results)} segment(s). Review them before approval.")
+            st.session_state.ai_audit_log.append({"time": datetime.now().isoformat(timespec="seconds"), "workflow": workflow, "segments": len(results), "model": ai_model, "prompt": prompt_template})
+        except Exception as exc:
+            st.error(str(exc))
     if st.session_state.ai_suggestion:
         st.subheader("AI suggestion")
-        st.text_area("Suggested translation", st.session_state.ai_suggestion, height=180, key="linguadesk_ai_result")
-        st.caption("The suggestion is stored in the session audit log. It is not automatically inserted into a project segment.")
-        if st.button("Add suggestion as a new translation segment", key="linguadesk_accept_ai") and ai_source.strip():
-            add_segment(ai_source, st.session_state.ai_suggestion); st.success("Added as a draft segment. Review it in the Translation workspace.")
-
-st.divider()
-st.caption("LinguaDesk MVP · Designed for translator and interpreter workflows · No data leaves this app")
+        st.text_area("Suggested translation", st.session_state.ai_suggestion, height=150, key="workflow_result")
+        st.caption("Review the result before adding it to the project.")
+        if st.button("Add suggestion as a new translation segment", key="workflow_accept"):
+            if selected_sources:
+                add_segment(selected_sources[0][1], st.session_state.ai_suggestion)
+                st.success("Added as a draft segment.")
