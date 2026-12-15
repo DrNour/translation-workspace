@@ -1,3 +1,5 @@
 # Optional dependencies for privacy-first local transcription.
 # Keep these out of requirements.txt for lightweight Streamlit Cloud deployments.
 faster-whisper>=1.1,<2
+
+av>=11,<19
