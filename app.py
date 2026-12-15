@@ -740,7 +740,7 @@ scale = {"Small": "0.92", "Standard": "1", "Large": "1.12", "Extra large": "1.25
 contrast_css = "body { filter: contrast(1.12); }" if st.session_state.high_contrast else ""
 st.markdown(f"<style>html {{ font-size: {scale}em; }} {contrast_css}</style>", unsafe_allow_html=True)
 
-tabs = st.tabs(["Dashboard & files", "Translation workspace", "AI Translation & Humanizing", "Glossary", "Translation memory", "Corpus & scraping", "QA checker", "Interpreter prep", "Review & delivery", "Analytics & delivery"])
+tabs = st.tabs(["Dashboard & files", "Translation workspace", "Glossary", "Translation memory", "Corpus & scraping", "QA checker", "Interpreter prep", "Review & delivery", "Analytics & delivery", "AI Translation & Humanizing"])
 
 with tabs[0]:
     st.subheader("Project dashboard")
