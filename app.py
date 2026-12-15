@@ -318,12 +318,52 @@ def restore_redactions(text, replacements):
     return restored
 
 
+def local_ollama_translate(source, model, tm_context, corpus_context, prompt_template=None):
+    """Translate locally through Ollama; no text leaves this computer."""
+    base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1").rstrip("/")
+    prompt = f"""{render_prompt_template(prompt_template or PROMPT_PROFILES["Simple pass"])}
+Genre: {st.session_state.genre}.
+Use the terminology and examples as evidence, but do not copy an example when it does not fit.
+
+Approved terminology:
+{json.dumps(st.session_state.terms, ensure_ascii=False)}
+
+Translation-memory examples:
+{tm_context or "None"}
+
+Corpus examples:
+{corpus_context or "None"}
+
+Source segment:
+{source}"""
+    response = requests.post(
+        f"{base_url}/chat/completions",
+        headers={"Content-Type": "application/json"},
+        json={
+            "model": model,
+            "messages": [
+                {"role": "system", "content": "You are a careful professional translator. Return only the translation."},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2,
+        },
+        timeout=120,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    try:
+        return payload["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError("Ollama returned no translation text.") from exc
+
+
 def ai_translate(source, model, tm_context, corpus_context, privacy_mode, prompt_template=None):
-    key = openai_key()
     if privacy_mode == "Privacy-first":
-        raise ValueError("Privacy-first mode blocks external AI requests.")
+        return local_ollama_translate(source, model, tm_context, corpus_context, prompt_template)
+
+    key = openai_key()
     if not key:
-        raise ValueError("Add OPENAI_API_KEY to Streamlit secrets before using AI translation.")
+        raise ValueError("Add OPENAI_API_KEY to Streamlit secrets before using external AI translation.")
     if privacy_mode == "Redacted AI":
         redacted_source, source_replacements = redact_text(source)
         redacted_tm, tm_replacements = redact_text(tm_context)
@@ -780,10 +820,12 @@ with tabs[1]:
                     for item in corpus_context:
                         st.write(f"{item['Context']} · {item['Document']}")
             ai_model = st.text_input("AI model", os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), key="ai_model")
-            ai_confirmed = False
+            ai_confirmed = True
             if st.session_state.privacy_mode != "Privacy-first":
                 ai_confirmed = st.checkbox("I confirm this segment and its selected context may be sent to the configured AI provider.")
-            if st.button("Generate AI translation", type="secondary", disabled=st.session_state.privacy_mode == "Privacy-first" or not ai_confirmed):
+            else:
+                st.caption("Privacy-first uses local Ollama only; no text is sent to external AI services.")
+            if st.button("Generate AI translation", type="secondary", disabled=not ai_confirmed):
                 try:
                     tm_context = "\n".join(f"{item['source']} → {item['target']} ({score}%)" for item, score in tm_suggestions)
                     corpus_text = "\n".join(item["Context"] for item in corpus_context)
@@ -793,8 +835,7 @@ with tabs[1]:
                     st.success("AI suggestion generated. Review it before accepting.")
                 except Exception as exc:
                     st.error(str(exc))
-            if st.session_state.privacy_mode != "Privacy-first":
-                if st.button("Run AI translation agent", type="primary", disabled=not ai_confirmed, key=f"agent_translate_{selected_index}"):
+            if st.button("Run AI translation agent", type="primary", disabled=not ai_confirmed, key=f"agent_translate_{selected_index}"):
                     try:
                         tm_context = "\\n".join(f"{item['source']} → {item['target']} ({score}%)" for item, score in tm_suggestions)
                         corpus_text = "\\n".join(item["Context"] for item in corpus_context)
