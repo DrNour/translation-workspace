@@ -24,6 +24,7 @@ if not exist ".venv\Scripts\python.exe" (
 
 echo Installing or updating LinguaDesk dependencies...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
+".venv\Scripts\python.exe" -m pip install -r requirements.txt
 ".venv\Scripts\python.exe" -m pip install -r requirements-local.txt
 if errorlevel 1 (
     echo Dependency installation failed.
