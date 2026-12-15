@@ -421,19 +421,6 @@ def ai_agent_translate(source, model, tm_context, corpus_context, privacy_mode, 
     return candidate, iterations
 
 
-def ai_agent_translate(source, model, tm_context, corpus_context, privacy_mode):
-    """Generate, QA-check, and optionally revise a translation before human approval."""
-    candidate = ai_translate(source, model, tm_context, corpus_context, privacy_mode)
-    iterations = []
-    for attempt in range(2):
-        issues = check_segment(source, candidate, st.session_state.terms)
-        iterations.append({"attempt": attempt + 1, "issues": issues, "translation": candidate})
-        if not issues or attempt == 1:
-            break
-        candidate = ai_humanize(source, candidate, model, privacy_mode)
-    return candidate, iterations
-
-
 def ai_humanize(source, target, model, privacy_mode):
     """Improve naturalness while preserving meaning and terminology."""
     key = openai_key()
@@ -1166,7 +1153,7 @@ with tabs[8]:
             st.dataframe(pd.DataFrame(st.session_state.revisions), use_container_width=True, hide_index=True)
 
 
-with tabs[2]:
+with tabs[9]:
     st.subheader("AI workflows and prompts")
     st.write("Choose a workflow and edit its prompt before running it. Prompts are sent only when Standard data mode and confirmation are active.")
     workflow = st.selectbox("Workflow", list(PROMPT_PROFILES), key="ai_workflow")
