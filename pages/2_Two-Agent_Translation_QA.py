@@ -19,7 +19,7 @@ if "genre" not in st.session_state:
 with st.sidebar:
     st.header("Local agent settings")
     ollama_url = st.text_input("Ollama API URL", value=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"))
-    model = st.text_input("Ollama model", value=os.getenv("OLLAMA_MODEL", "llama3.1:8b"))
+    model = st.text_input("Ollama model", value=os.getenv("OLLAMA_MODEL", "qwen2.5:14b"))
     target_language = st.text_input("Target language", value="Arabic")
     genre = st.text_input("Domain", value=st.session_state.genre)
     st.info("Local mode: text stays on this computer. No OPENAI_API_KEY is required.")

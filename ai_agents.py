@@ -45,7 +45,7 @@ def reviewer_editor_agent(source, draft, target_language, genre, glossary, base_
 Compare SOURCE and DRAFT, identify errors, and revise the draft.
 Return valid JSON with exactly:
 {{"accuracy_score": 1, "issues_found": [], "suggested_fixes": [], "final_translation": ""}}
-Use an integer score from 1 to 10. Return only the JSON.
+Use an integer score from 1 to 10. Score semantic accuracy more heavily than stylistic preference. Return only the JSON.
 
 TARGET LANGUAGE: {target_language}
 DOMAIN: {genre}
